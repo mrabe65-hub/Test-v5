@@ -1,0 +1,985 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#090d16" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon-192.svg" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <title>OpenDash — Automotive Dashboard</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --panel: #111827;
+      --card: #162033;
+      --border: #26334d;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent2: #34d399;
+      --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background: var(--bg); color: var(--text); min-height: 100dvh;
+      display: flex; flex-direction: column; overflow-x: hidden;
+    }
+    header {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .brand-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .brand { font-weight: 800; font-size: 16px; letter-spacing: 0.6px; color: var(--accent); }
+    .status-bar { display: flex; gap: 8px; font-size: 13px; color: var(--muted); align-items: center; flex-wrap: wrap; }
+    .pill {
+      background: var(--card); border: 1px solid var(--border);
+      padding: 5px 11px; border-radius: 999px; color: var(--text); font-size: 12px;
+    }
+
+    /* Customizable & Stackable Grid */
+    .dash-grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      grid-auto-rows: minmax(190px, auto);
+      gap: 12px;
+      padding: 12px;
+    }
+    @media (max-width: 820px) {
+      .dash-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    }
+    .slot {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .customize-on .slot {
+      border-style: dashed;
+      border-color: var(--accent);
+      cursor: grab;
+    }
+    .customize-on .slot.dragging {
+      opacity: 0.55;
+      cursor: grabbing;
+    }
+    .customize-on .slot.drag-over {
+      box-shadow: 0 0 0 2px var(--accent2);
+    }
+
+    .slot-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .slot-title {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--muted);
+      font-weight: 700;
+    }
+    .stack-controls {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .stack-dots {
+      display: flex;
+      gap: 4px;
+      align-items: center;
+      margin: 0 2px;
+    }
+    .dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: #475569; border: none; padding: 0; cursor: pointer;
+    }
+    .dot.active { background: var(--accent); width: 14px; border-radius: 999px; }
+
+    .resize-controls {
+      display: none;
+      align-items: center;
+      gap: 4px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed rgba(148, 163, 184, 0.25);
+    }
+    .customize-on .resize-controls { display: flex; }
+
+    .stack-slide { display: none; flex: 1; flex-direction: column; justify-content: space-between; }
+    .stack-slide.active { display: flex; }
+
+    .big-num { font-size: 24px; font-weight: 700; color: var(--text); }
+    .sub { font-size: 13px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
+    button, input, select {
+      background: var(--panel); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 11px; font-size: 13px;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button.primary { background: var(--accent); color: #04101d; border: none; }
+    button.success { background: var(--accent2); color: #041a10; border: none; }
+    button.warn { background: var(--warn); color: #1c1302; border: none; }
+    button.small { padding: 4px 8px; font-size: 11px; }
+    input, select { flex: 1; min-width: 120px; }
+    audio { width: 100%; margin-top: 8px; height: 34px; }
+    .ytm-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 12px; margin-top: 8px; flex-wrap: wrap;
+    }
+    .ytm-badge {
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px;
+      color: #ff4e45; background: rgba(255, 78, 69, 0.14); border: 1px solid rgba(255, 78, 69, 0.35);
+      padding: 3px 8px; border-radius: 999px;
+    }
+    .ytm-status { font-size: 12px; color: var(--muted); flex: 1; min-width: 140px; }
+    #installBtn { display: none; }
+
+    #osmMap {
+      height: 185px; width: 100%; border-radius: 10px; margin-top: 8px;
+      border: 1px solid var(--border); background: #0b1220; z-index: 1;
+    }
+    .dark-tiles .leaflet-tile-pane {
+      filter: invert(92%) hue-rotate(180deg) brightness(95%) contrast(90%);
+    }
+    .leaflet-control-attribution {
+      font-size: 10px !important;
+      background: rgba(15, 23, 42, 0.85) !important;
+      color: #cbd5e1 !important;
+    }
+    .leaflet-control-attribution a { color: #38bdf8 !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand-group">
+      <span class="brand">OPENDASH</span>
+      <button id="installBtn" class="primary" onclick="installPWA()">Install App</button>
+      <button onclick="toggleFullscreen()">Fullscreen</button>
+      <button id="customizeBtn" onclick="toggleCustomize()">Customize Grid</button>
+      <button class="small" onclick="resetLayout()">Reset Layout</button>
+    </div>
+    <div class="status-bar">
+      <span id="clock" class="pill">--:--</span>
+      <span id="gpsSpeed" class="pill">0 MPH</span>
+      <span id="weatherBadge" class="pill">Weather: --°</span>
+      <button id="ytmQuickBtn" onclick="toggleYTMPlayPause()">YTM: Play/Pause</button>
+      <button onclick="startVoice()">Mic Command</button>
+    </div>
+  </header>
+
+  <main id="dashGrid" class="dash-grid"></main>
+
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+
+    let deferredPrompt = null;
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      document.getElementById("installBtn").style.display = "inline-block";
+    });
+
+    async function installPWA() {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      document.getElementById("installBtn").style.display = "none";
+    }
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+        screen.orientation?.lock?.("landscape").catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    }
+
+    setInterval(() => {
+      const now = new Date();
+      document.getElementById("clock").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }, 1000);
+
+    const LAYOUT_STORAGE_KEY = "opendash_stack_layout_v3";
+    const DEFAULT_SLOTS = [
+      {
+        id: "slot-nav",
+        colSpan: 7,
+        rowSpan: 2,
+        activeIndex: 0,
+        slides: [
+          {
+            id: "nav-osm",
+            title: "Navigation & OpenStreetMap",
+            render: () => `
+              <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <div id="coords" class="big-num">Locating GPS...</div>
+                  <div style="display:flex; gap:6px;">
+                    <button class="small" onclick="toggleMapTheme()" id="mapThemeBtn">Night Map</button>
+                    <button class="small" onclick="recenterMap()">Center</button>
+                  </div>
+                </div>
+                <div id="routeInfo" class="sub">Enter a destination to draw a driving route on OpenStreetMap</div>
+                <div id="osmMap" class="dark-tiles"></div>
+              </div>
+              <div>
+                <div class="row">
+                  <input id="destInput" type="text" placeholder="Destination address or place..." />
+                  <button class="primary" onclick="findRoute()">Route</button>
+                  <button onclick="openMapsIntent()">Maps App</button>
+                </div>
+                <div class="row">
+                  <input id="locOverrideInput" type="text" placeholder="Fallback city/ZIP if GPS blocked..." />
+                  <button onclick="setLocationByQuery(document.getElementById('locOverrideInput').value)">Set Loc</button>
+                  <button onclick="initGPS()">Retry GPS</button>
+                </div>
+              </div>
+            `
+          },
+          {
+            id: "quick-launch",
+            title: "YouTube Music & Quick Apps",
+            render: () => `
+              <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <div class="big-num" style="font-size:20px;">YouTube Music Controls</div>
+                  <span class="ytm-badge">YouTube Music</span>
+                </div>
+                <div id="ytmControlStatus" class="sub">Send transport commands to YouTube Music (Android MediaSession/AudioManager or web player) and launch apps.</div>
+                <div class="ytm-bar">
+                  <button class="small" onclick="ytmCommand('previous')" title="Previous Track">⏮ Prev</button>
+                  <button class="small primary" onclick="toggleYTMPlayPause()" title="Play / Pause">⏯ Play/Pause</button>
+                  <button class="small" onclick="ytmCommand('next')" title="Next Track">⏭ Next</button>
+                  <button class="small" onclick="ytmCommand('vol_down')" title="Volume Down">🔉 -</button>
+                  <button class="small" onclick="ytmCommand('vol_up')" title="Volume Up">🔊 +</button>
+                </div>
+                <div class="row">
+                  <button class="primary" onclick="openYouTubeMusic()">Open YouTube Music</button>
+                  <button onclick="launchApp('com.spotify.music', 'https://open.spotify.com')">Spotify</button>
+                  <button onclick="launchApp('com.waze', 'https://www.waze.com/live-map')">Waze</button>
+                  <button onclick="launchApp('io.homeassistant.companion.android', 'https://home-assistant.io')">Home Assistant</button>
+                </div>
+              </div>
+              <div class="sub">Tip: In Android Launcher, transport buttons dispatch native media key events directly to YouTube Music.</div>
+            `
+          }
+        ]
+      },
+      {
+        id: "slot-media",
+        colSpan: 5,
+        rowSpan: 1,
+        activeIndex: 0,
+        slides: [
+          {
+            id: "media-player",
+            title: "Local Media Player",
+            render: () => `
+              <div>
+                <div id="trackTitle" class="big-num" style="font-size:20px;">No audio loaded</div>
+                <div id="trackMeta" class="sub">Select MP3, WAV, OGG, or FLAC files from your device</div>
+              </div>
+              <div>
+                <audio id="audioPlayer" controls></audio>
+                <div class="row">
+                  <label class="pill" style="cursor:pointer;">
+                    + Load Audio
+                    <input id="audioInput" type="file" accept="audio/*" multiple style="display:none;" onchange="loadTracks(event)" />
+                  </label>
+                  <button onclick="prevTrack()">Prev</button>
+                  <button onclick="nextTrack()">Next</button>
+                </div>
+              </div>
+            `
+          },
+          {
+            id: "voice-log",
+            title: "Hands-Free Voice Assistant",
+            render: () => `
+              <div>
+                <div class="big-num" style="font-size:20px;">Voice Command</div>
+                <div id="voiceLog" class="sub">Try saying: "Navigate to [place]", "Play", or "Pause"</div>
+              </div>
+              <div class="row">
+                <button class="primary" onclick="startVoice()">Start Listening</button>
+              </div>
+            `
+          }
+        ]
+      },
+      {
+        id: "slot-obd",
+        colSpan: 5,
+        rowSpan: 1,
+        activeIndex: 0,
+        slides: [
+          {
+            id: "obd-ble",
+            title: "OBD2 Telemetry (Web Bluetooth BLE)",
+            render: () => `
+              <div>
+                <div id="obdStatus" class="big-num" style="font-size:20px;">Disconnected</div>
+                <div id="obdData" class="sub">RPM: -- | Speed: -- km/h</div>
+              </div>
+              <div class="row">
+                <button class="success" onclick="connectOBD()">Pair ELM327 BLE</button>
+              </div>
+            `
+          },
+          {
+            id: "weather-detail",
+            title: "Live Weather Details",
+            render: () => `
+              <div>
+                <div id="weatherDetailTemp" class="big-num">--°F</div>
+                <div id="weatherDetailMeta" class="sub">Waiting for GPS or Set Loc...</div>
+              </div>
+              <div class="row">
+                <button onclick="if(currentLat!==null) fetchWeather(currentLat,currentLon)">Refresh Weather</button>
+              </div>
+            `
+          }
+        ]
+      }
+    ];
+
+    let slots = loadLayout();
+    let customizeMode = false;
+    let draggedSlotId = null;
+
+    function loadLayout() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY) || "null");
+        if (Array.isArray(saved) && saved.length) {
+          return saved.map((s) => {
+            const defSlot = DEFAULT_SLOTS.find((d) => d.id === s.id) || DEFAULT_SLOTS[0];
+            const slides = (s.slideIds || defSlot.slides.map((x) => x.id))
+              .map((sid) => findSlideById(sid))
+              .filter(Boolean);
+            return {
+              id: s.id,
+              colSpan: Math.min(12, Math.max(3, Number(s.colSpan) || 6)),
+              rowSpan: Math.min(3, Math.max(1, Number(s.rowSpan) || 1)),
+              activeIndex: Math.min(Math.max(0, Number(s.activeIndex) || 0), Math.max(0, slides.length - 1)),
+              slides: slides.length ? slides : [defSlot.slides[0]]
+            };
+          });
+        }
+      } catch (_) {}
+      return JSON.parse(JSON.stringify(DEFAULT_SLOTS.map((d) => ({
+        ...d,
+        slides: d.slides.map((s) => s.id)
+      })))).map((s) => ({
+        ...s,
+        slides: s.slides.map(findSlideById).filter(Boolean)
+      }));
+    }
+
+    function findSlideById(slideId) {
+      for (const slot of DEFAULT_SLOTS) {
+        const found = slot.slides.find((x) => x.id === slideId);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    function getAllSlides() {
+      const seen = new Set();
+      const all = [];
+      for (const slot of DEFAULT_SLOTS) {
+        for (const s of slot.slides) {
+          if (!seen.has(s.id)) {
+            seen.add(s.id);
+            all.push(s);
+          }
+        }
+      }
+      return all;
+    }
+
+    function saveLayout() {
+      const compact = slots.map((s) => ({
+        id: s.id,
+        colSpan: s.colSpan,
+        rowSpan: s.rowSpan,
+        activeIndex: s.activeIndex,
+        slideIds: s.slides.map((x) => x.id)
+      }));
+      localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(compact));
+    }
+
+    function resetLayout() {
+      localStorage.removeItem(LAYOUT_STORAGE_KEY);
+      slots = DEFAULT_SLOTS.map((d) => ({ ...d, slides: [...d.slides] }));
+      map = null; posMarker = null; destMarker = null; routeLine = null;
+      renderGrid();
+      initGPS();
+    }
+
+    function toggleCustomize() {
+      customizeMode = !customizeMode;
+      document.body.classList.toggle("customize-on", customizeMode);
+      document.getElementById("customizeBtn").classList.toggle("warn", customizeMode);
+      document.getElementById("customizeBtn").textContent = customizeMode ? "Done Customizing" : "Customize Grid";
+      renderGrid();
+      if (map) setTimeout(() => map.invalidateSize(), 150);
+    }
+
+    function cycleSlide(slotId, delta) {
+      const slot = slots.find((s) => s.id === slotId);
+      if (!slot || slot.slides.length <= 1) return;
+      slot.activeIndex = (slot.activeIndex + delta + slot.slides.length) % slot.slides.length;
+      saveLayout();
+      renderGrid();
+      if (map) setTimeout(() => map.invalidateSize(), 150);
+    }
+
+    function setSlideIndex(slotId, idx) {
+      const slot = slots.find((s) => s.id === slotId);
+      if (!slot || idx < 0 || idx >= slot.slides.length) return;
+      slot.activeIndex = idx;
+      saveLayout();
+      renderGrid();
+      if (map) setTimeout(() => map.invalidateSize(), 150);
+    }
+
+    function addSlideToSlot(slotId, slideId) {
+      const slot = slots.find((s) => s.id === slotId);
+      const slide = findSlideById(slideId);
+      if (!slot || !slide) return;
+      if (!slot.slides.some((x) => x.id === slide.id)) {
+        slot.slides.push(slide);
+      }
+      slot.activeIndex = slot.slides.length - 1;
+      saveLayout();
+      renderGrid();
+    }
+
+    function removeCurrentSlide(slotId) {
+      const slot = slots.find((s) => s.id === slotId);
+      if (!slot) return;
+      if (slot.slides.length > 1) {
+        slot.slides.splice(slot.activeIndex, 1);
+        slot.activeIndex = Math.max(0, slot.activeIndex - 1);
+      } else {
+        slots = slots.filter((s) => s.id !== slotId);
+      }
+      saveLayout();
+      renderGrid();
+      if (map) setTimeout(() => map.invalidateSize(), 150);
+    }
+
+    function adjustSlotSpan(slotId, dCol, dRow) {
+      const slot = slots.find((s) => s.id === slotId);
+      if (!slot) return;
+      slot.colSpan = Math.min(12, Math.max(3, slot.colSpan + dCol));
+      slot.rowSpan = Math.min(3, Math.max(1, slot.rowSpan + dRow));
+      saveLayout();
+      renderGrid();
+      if (map) setTimeout(() => map.invalidateSize(), 150);
+    }
+
+    function addNewSlot() {
+      const firstSlide = getAllSlides()[0];
+      slots.push({
+        id: "slot-" + Date.now(),
+        colSpan: 6,
+        rowSpan: 1,
+        activeIndex: 0,
+        slides: [firstSlide]
+      });
+      saveLayout();
+      renderGrid();
+    }
+
+    function renderGrid() {
+      const grid = document.getElementById("dashGrid");
+      const allSlides = getAllSlides();
+      map = null; posMarker = null; destMarker = null; routeLine = null;
+
+      grid.innerHTML = slots.map((slot) => {
+        const activeSlide = slot.slides[slot.activeIndex] || slot.slides[0];
+        const dotsHtml = slot.slides.map((_, i) =>
+          `<button class="dot ${i === slot.activeIndex ? "active" : ""}" onclick="setSlideIndex('${slot.id}', ${i})" title="Stack ${i + 1}"></button>`
+        ).join("");
+
+        const stackOptions = allSlides.map((s) =>
+          `<option value="${s.id}">${s.title}</option>`
+        ).join("");
+
+        return `
+          <section class="slot" id="${slot.id}"
+            style="grid-column: span ${slot.colSpan}; grid-row: span ${slot.rowSpan};"
+            draggable="${customizeMode}"
+            ondragstart="onSlotDragStart(event, '${slot.id}')"
+            ondragover="onSlotDragOver(event, '${slot.id}')"
+            ondragleave="onSlotDragLeave(event, '${slot.id}')"
+            ondrop="onSlotDrop(event, '${slot.id}')">
+            <div>
+              <div class="slot-header">
+                <span class="slot-title">${activeSlide.title}</span>
+                <div class="stack-controls">
+                  ${slot.slides.length > 1 ? `
+                    <button class="small" onclick="cycleSlide('${slot.id}', -1)">‹</button>
+                    <div class="stack-dots">${dotsHtml}</div>
+                    <button class="small" onclick="cycleSlide('${slot.id}', 1)">›</button>
+                  ` : ""}
+                  ${customizeMode ? `
+                    <button class="small" onclick="removeCurrentSlide('${slot.id}')" title="Remove slide/slot">✕</button>
+                  ` : ""}
+                </div>
+              </div>
+              <div class="stack-slide active">${activeSlide.render()}</div>
+            </div>
+            <div class="resize-controls">
+              <span class="sub" style="margin:0;">W:${slot.colSpan}/12 H:${slot.rowSpan}</span>
+              <button class="small" onclick="adjustSlotSpan('${slot.id}', -1, 0)">W-</button>
+              <button class="small" onclick="adjustSlotSpan('${slot.id}', 1, 0)">W+</button>
+              <button class="small" onclick="adjustSlotSpan('${slot.id}', 0, -1)">H-</button>
+              <button class="small" onclick="adjustSlotSpan('${slot.id}', 0, 1)">H+</button>
+              <select id="stackPick-${slot.id}" style="padding:4px 6px; font-size:11px; min-width:95px;">${stackOptions}</select>
+              <button class="small primary" onclick="addSlideToSlot('${slot.id}', document.getElementById('stackPick-${slot.id}').value)">+ Stack</button>
+            </div>
+          </section>
+        `;
+      }).join("") + (customizeMode ? `
+        <section class="slot" style="grid-column: span 12; grid-row: span 1; align-items:center; justify-content:center; min-height:90px;">
+          <button class="primary" onclick="addNewSlot()">+ Add Dashboard Slot</button>
+        </section>
+      ` : "");
+
+      initMap();
+      if (currentLat !== null && currentLon !== null) {
+        updateMapPosition(currentLat, currentLon, !routeLine);
+        const coordsEl = document.getElementById("coords");
+        if (coordsEl) coordsEl.textContent = `${currentLat.toFixed(4)}, ${currentLon.toFixed(4)}`;
+      }
+    }
+
+    function onSlotDragStart(e, slotId) {
+      draggedSlotId = slotId;
+      e.currentTarget.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+    }
+    function onSlotDragOver(e, slotId) {
+      if (!customizeMode || draggedSlotId === slotId) return;
+      e.preventDefault();
+      e.currentTarget.classList.add("drag-over");
+    }
+    function onSlotDragLeave(e) {
+      e.currentTarget.classList.remove("drag-over");
+    }
+    function onSlotDrop(e, targetSlotId) {
+      e.preventDefault();
+      e.currentTarget.classList.remove("drag-over");
+      if (!draggedSlotId || draggedSlotId === targetSlotId) return;
+      const fromIdx = slots.findIndex((s) => s.id === draggedSlotId);
+      const toIdx = slots.findIndex((s) => s.id === targetSlotId);
+      if (fromIdx === -1 || toIdx === -1) return;
+      const [moved] = slots.splice(fromIdx, 1);
+      slots.splice(toIdx, 0, moved);
+      draggedSlotId = null;
+      saveLayout();
+      renderGrid();
+    }
+
+    let map = null, posMarker = null, destMarker = null, routeLine = null;
+    let currentLat = null, currentLon = null, lastWeatherFetch = 0;
+
+    function initMap() {
+      const container = document.getElementById("osmMap");
+      if (!container || typeof L === "undefined") return;
+      if (map) {
+        map.remove();
+        map = null;
+      }
+      const center = (currentLat !== null && currentLon !== null) ? [currentLat, currentLon] : [42.1292, -80.0851];
+      map = L.map("osmMap", { zoomControl: true }).setView(center, 12);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        referrerPolicy: "strict-origin-when-cross-origin",
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>'
+      }).addTo(map);
+      setTimeout(() => map && map.invalidateSize(), 200);
+    }
+
+    function toggleMapTheme() {
+      const el = document.getElementById("osmMap");
+      const btn = document.getElementById("mapThemeBtn");
+      if (!el || !btn) return;
+      el.classList.toggle("dark-tiles");
+      btn.textContent = el.classList.contains("dark-tiles") ? "Night Map" : "Day Map";
+    }
+
+    function recenterMap() {
+      if (!map) initMap();
+      if (map && currentLat !== null && currentLon !== null) {
+        map.setView([currentLat, currentLon], 15);
+      }
+    }
+
+    function updateMapPosition(lat, lon, panToPos = true) {
+      if (!map) initMap();
+      if (!map) return;
+      const ll = [lat, lon];
+      if (!posMarker) {
+        posMarker = L.circleMarker(ll, {
+          radius: 8, color: "#ffffff", weight: 2, fillColor: "#38bdf8", fillOpacity: 1
+        }).addTo(map).bindPopup("Current Position");
+        map.setView(ll, 14);
+      } else {
+        posMarker.setLatLng(ll);
+        if (panToPos) map.panTo(ll);
+      }
+    }
+
+    function drawRouteOnMap(coords, destLat, destLon, destLabel) {
+      if (!map) initMap();
+      if (!map) return;
+      if (destMarker) map.removeLayer(destMarker);
+      destMarker = L.circleMarker([destLat, destLon], {
+        radius: 8, color: "#ffffff", weight: 2, fillColor: "#34d399", fillOpacity: 1
+      }).addTo(map).bindPopup(destLabel || "Destination");
+
+      if (routeLine) map.removeLayer(routeLine);
+      if (coords && coords.length) {
+        const latLngs = coords.map(([lon, lat]) => [lat, lon]);
+        routeLine = L.polyline(latLngs, { color: "#34d399", weight: 5, opacity: 0.9 }).addTo(map);
+        map.fitBounds(routeLine.getBounds(), { padding: [24, 24] });
+      }
+    }
+
+    function setWeatherStatus(text, detailText) {
+      document.getElementById("weatherBadge").textContent = text;
+      const dTemp = document.getElementById("weatherDetailTemp");
+      const dMeta = document.getElementById("weatherDetailMeta");
+      if (dTemp) dTemp.textContent = text.replace(/^Weather:\s*/i, "");
+      if (dMeta && detailText) dMeta.textContent = detailText;
+    }
+
+    function initGPS() {
+      initMap();
+      const coordsEl = document.getElementById("coords");
+      if (!("geolocation" in navigator)) {
+        if (coordsEl) coordsEl.textContent = "No Geolocation API";
+        return;
+      }
+      if (coordsEl) coordsEl.textContent = "Acquiring GPS...";
+      navigator.geolocation.getCurrentPosition(
+        (pos) => onPositionUpdate(pos, true),
+        (err) => handleGeoError(err),
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+      );
+      navigator.geolocation.watchPosition(
+        (pos) => onPositionUpdate(pos, false),
+        (err) => handleGeoError(err),
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 5000 }
+      );
+    }
+
+    function onPositionUpdate(pos, forceWeather) {
+      currentLat = pos.coords.latitude;
+      currentLon = pos.coords.longitude;
+      const mph = pos.coords.speed ? Math.round(pos.coords.speed * 2.23694) : 0;
+      document.getElementById("gpsSpeed").textContent = `${mph} MPH`;
+      const coordsEl = document.getElementById("coords");
+      if (coordsEl) coordsEl.textContent = `${currentLat.toFixed(4)}, ${currentLon.toFixed(4)}`;
+      updateMapPosition(currentLat, currentLon, !routeLine);
+      const now = Date.now();
+      if (forceWeather || now - lastWeatherFetch > 300000) {
+        lastWeatherFetch = now;
+        fetchWeather(currentLat, currentLon);
+      }
+    }
+
+    function handleGeoError(err) {
+      const reasons = {
+        1: "Location permission denied",
+        2: "Position unavailable (check GPS/Wi-Fi)",
+        3: "GPS timed out"
+      };
+      const msg = reasons[err.code] || err.message || "GPS error";
+      const coordsEl = document.getElementById("coords");
+      if (coordsEl) coordsEl.textContent = msg;
+      if (currentLat === null && currentLon === null) {
+        setWeatherStatus("Weather: No GPS", msg);
+      }
+    }
+
+    async function fetchWeather(lat, lon) {
+      setWeatherStatus("Weather: Updating...", "Fetching Open-Meteo current conditions...");
+      try {
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const temp = data.current?.temperature_2m ?? data.current_weather?.temperature;
+        const wind = data.current?.wind_speed_10m;
+        if (typeof temp === "number") {
+          const f = Math.round(temp);
+          const windStr = typeof wind === "number" ? `Wind ${Math.round(wind)} mph` : `Coords ${lat.toFixed(2)}, ${lon.toFixed(2)}`;
+          setWeatherStatus(`${f}°F`, `${f}°F • ${windStr}`);
+        } else {
+          setWeatherStatus("Weather: N/A", "No temperature field returned");
+        }
+      } catch (_) {
+        setWeatherStatus("Weather: Offline/Error", "Could not reach Open-Meteo");
+      }
+    }
+
+    async function setLocationByQuery(query) {
+      const q = (query || "").trim();
+      if (!q) return;
+      const coordsEl = document.getElementById("coords");
+      if (coordsEl) coordsEl.textContent = "Searching place...";
+      setWeatherStatus("Weather: Searching...", `Looking up "${q}"...`);
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
+        const results = await res.json();
+        if (!results.length) {
+          if (coordsEl) coordsEl.textContent = "Location not found";
+          setWeatherStatus("Weather: Not found", `No match for "${q}"`);
+          return;
+        }
+        currentLat = parseFloat(results[0].lat);
+        currentLon = parseFloat(results[0].lon);
+        const shortName = results[0].display_name.split(",")[0];
+        if (coordsEl) coordsEl.textContent = `${currentLat.toFixed(4)}, ${currentLon.toFixed(4)} (${shortName})`;
+        updateMapPosition(currentLat, currentLon, true);
+        lastWeatherFetch = Date.now();
+        await fetchWeather(currentLat, currentLon);
+      } catch (_) {
+        if (coordsEl) coordsEl.textContent = "Lookup failed";
+        setWeatherStatus("Weather: Error", "Geocoding lookup failed");
+      }
+    }
+
+    async function findRoute() {
+      const inputEl = document.getElementById("destInput");
+      const infoEl = document.getElementById("routeInfo");
+      const q = (inputEl?.value || "").trim();
+      if (!q || currentLat === null) {
+        if (infoEl) infoEl.textContent = "Need GPS lock (or Set Loc) and destination text.";
+        return;
+      }
+      if (infoEl) infoEl.textContent = "Searching destination...";
+      try {
+        const geoRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
+        const geo = await geoRes.json();
+        if (!geo.length) {
+          if (infoEl) infoEl.textContent = "Destination not found.";
+          return;
+        }
+        const destLat = parseFloat(geo[0].lat), destLon = parseFloat(geo[0].lon);
+        const destShort = geo[0].display_name.split(",")[0];
+        const routeRes = await fetch(`https://router.project-osrm.org/route/v1/driving/${currentLon},${currentLat};${destLon},${destLat}?overview=full&geometries=geojson`);
+        const route = await routeRes.json();
+        if (route.routes && route.routes.length) {
+          const miles = (route.routes[0].distance / 1609.34).toFixed(1);
+          const mins = Math.round(route.routes[0].duration / 60);
+          if (infoEl) infoEl.textContent = `${destShort} — ${miles} mi (${mins} min)`;
+          drawRouteOnMap(route.routes[0].geometry?.coordinates, destLat, destLon, destShort);
+        } else if (infoEl) {
+          infoEl.textContent = "No driving route found.";
+        }
+      } catch (_) {
+        if (infoEl) infoEl.textContent = "Routing request failed.";
+      }
+    }
+
+    function openMapsIntent() {
+      const q = encodeURIComponent((document.getElementById("destInput")?.value || "").trim());
+      window.location.href = q ? `google.navigation:q=${q}` : "google.navigation:";
+    }
+
+    const player = document.createElement("audio");
+    player.controls = true;
+    let tracks = [], trackIdx = 0;
+
+    function loadTracks(e) {
+      tracks = Array.from(e.target.files || []);
+      if (!tracks.length) return;
+      trackIdx = 0;
+      playTrack(0);
+    }
+    function playTrack(idx) {
+      if (!tracks.length) return;
+      trackIdx = (idx + tracks.length) % tracks.length;
+      const file = tracks[trackIdx];
+      player.src = URL.createObjectURL(file);
+      player.play().catch(() => {});
+      const titleEl = document.getElementById("trackTitle");
+      const metaEl = document.getElementById("trackMeta");
+      if (titleEl) titleEl.textContent = file.name.replace(/\.[^/.]+$/, "");
+      if (metaEl) metaEl.textContent = `Track ${trackIdx + 1} of ${tracks.length}`;
+      if ("mediaSession" in navigator) {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: file.name });
+      }
+    }
+    function nextTrack() { playTrack(trackIdx + 1); }
+    function prevTrack() { playTrack(trackIdx - 1); }
+
+    async function connectOBD() {
+      const statusEl = document.getElementById("obdStatus");
+      if (!navigator.bluetooth) {
+        if (statusEl) statusEl.textContent = "Web Bluetooth unsupported";
+        return;
+      }
+      try {
+        const device = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: ["0000fff0-0000-1000-8000-00805f9b34fb", "e7810a71-73ae-499d-8c15-faa9aef0c3f2"]
+        });
+        if (statusEl) statusEl.textContent = `Connected: ${device.name || "OBD2"}`;
+      } catch (_) {
+        if (statusEl) statusEl.textContent = "Pairing cancelled";
+      }
+    }
+
+    function startVoice() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const logEl = document.getElementById("voiceLog");
+      if (!SR) {
+        if (logEl) logEl.textContent = "Speech recognition unavailable.";
+        return;
+      }
+      const rec = new SR();
+      rec.onresult = (event) => {
+        const text = event.results[0][0].transcript;
+        if (logEl) logEl.textContent = `Heard: "${text}"`;
+        const lower = text.toLowerCase();
+        if (lower.startsWith("navigate to ")) {
+          const destEl = document.getElementById("destInput");
+          if (destEl) destEl.value = text.slice(12);
+          findRoute();
+        } else if (lower.includes("play")) {
+          ytmCommand("play");
+        } else if (lower.includes("pause")) {
+          ytmCommand("pause");
+        } else if (lower.includes("next")) {
+          ytmCommand("next");
+        } else if (lower.includes("previous") || lower.includes("back")) {
+          ytmCommand("previous");
+        }
+      };
+      rec.start();
+    }
+
+    let ytmWindow = null;
+    let ytmPlaying = false;
+
+    function setYTMStatus(msg) {
+      const el = document.getElementById("ytmControlStatus");
+      if (el) el.textContent = msg;
+    }
+
+    function openYouTubeMusic() {
+      if (window.AndroidBridge && window.AndroidBridge.launchApp) {
+        window.AndroidBridge.launchApp("com.google.android.apps.youtube.music");
+        setYTMStatus("Launched native YouTube Music app.");
+        return;
+      }
+      if (!ytmWindow || ytmWindow.closed) {
+        ytmWindow = window.open("https://music.youtube.com", "opendash_ytm", "noopener,noreferrer");
+      } else {
+        ytmWindow.focus();
+      }
+      setYTMStatus("Opened YouTube Music web player.");
+    }
+
+    function ytmCommand(action) {
+      if (window.AndroidBridge && window.AndroidBridge.mediaControl) {
+        window.AndroidBridge.mediaControl(action);
+        if (action === "play") ytmPlaying = true;
+        if (action === "pause") ytmPlaying = false;
+        if (action === "toggle") ytmPlaying = !ytmPlaying;
+        setYTMStatus(`Sent "${action}" via Android MediaSession/AudioManager.`);
+        return;
+      }
+
+      if (ytmWindow && !ytmWindow.closed) {
+        try {
+          const msgMap = {
+            play: { event: "command", func: "playVideo", args: [] },
+            pause: { event: "command", func: "pauseVideo", args: [] },
+            next: { event: "command", func: "nextVideo", args: [] },
+            previous: { event: "command", func: "previousVideo", args: [] }
+          };
+          if (msgMap[action]) {
+            ytmWindow.postMessage(JSON.stringify(msgMap[action]), "*");
+          }
+        } catch (_) {}
+      }
+
+      if (action === "play") {
+        ytmPlaying = true;
+        player.play().catch(() => {});
+        setYTMStatus("Play requested (use YouTube Music window/app if background playback is paused).");
+      } else if (action === "pause") {
+        ytmPlaying = false;
+        player.pause();
+        setYTMStatus("Pause requested.");
+      } else if (action === "toggle") {
+        if (ytmPlaying) {
+          ytmCommand("pause");
+        } else {
+          ytmCommand("play");
+        }
+      } else if (action === "next") {
+        nextTrack();
+        setYTMStatus("Next track command sent.");
+      } else if (action === "previous") {
+        prevTrack();
+        setYTMStatus("Previous track command sent.");
+      } else if (action === "vol_up") {
+        player.volume = Math.min(1, Number((player.volume + 0.1).toFixed(2)));
+        setYTMStatus(`Local audio volume: ${Math.round(player.volume * 100)}% (use hardware/Android volume for YTM).`);
+      } else if (action === "vol_down") {
+        player.volume = Math.max(0, Number((player.volume - 0.1).toFixed(2)));
+        setYTMStatus(`Local audio volume: ${Math.round(player.volume * 100)}% (use hardware/Android volume for YTM).`);
+      }
+    }
+
+    function toggleYTMPlayPause() {
+      ytmCommand("toggle");
+    }
+
+    function launchApp(pkg, fallbackUrl) {
+      if (window.AndroidBridge && window.AndroidBridge.launchApp) {
+        window.AndroidBridge.launchApp(pkg);
+      } else {
+        window.open(fallbackUrl, "_blank", "noopener,noreferrer");
+      }
+    }
+
+    window.addEventListener("load", () => {
+      renderGrid();
+      initGPS();
+    });
+  </script>
+</body>
+</html>
